@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handle uniqueness demo</title>
+<style>
+  :root { --ok:#0a7a3d; --bad:#b3261e; --muted:#6b6b6b; --line:#e3e3e3; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; margin: 0; background: #fafafa; color: #1d1d1d; }
+  main { max-width: 440px; margin: 48px auto; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 28px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
+  label { display: block; font-weight: 600; margin: 16px 0 6px; font-size: 13px; }
+  input { width: 100%; padding: 10px 12px; font: inherit; border: 1px solid #cfcfcf; border-radius: 8px; }
+  input:focus { outline: 2px solid #1d1d1d22; border-color: #1d1d1d; }
+  .hint { min-height: 20px; font-size: 13px; margin-top: 6px; color: var(--muted); }
+  .hint.ok { color: var(--ok); } .hint.bad { color: var(--bad); }
+  .src { font-size: 11px; border: 1px solid var(--line); border-radius: 99px; padding: 1px 7px; margin-left: 6px; color: var(--muted); }
+  .sugg button { font: inherit; font-size: 12px; margin: 4px 4px 0 0; padding: 2px 8px; border: 1px solid var(--line); background: #f4f4f4; border-radius: 99px; cursor: pointer; }
+  button.primary { margin-top: 22px; width: 100%; padding: 11px; font: inherit; font-weight: 600; color: #fff; background: #1d1d1d; border: 0; border-radius: 8px; cursor: pointer; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  #result { margin-top: 16px; font-size: 13px; white-space: pre-wrap; border-radius: 8px; }
+  #result.ok, #result.bad { padding: 10px 12px; }
+  #result.ok { color: var(--ok); background: #e9f6ee; }
+  #result.bad { color: var(--bad); background: #fbeceb; }
+  .hint.mine { color: var(--ok); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Create your account</h1>
+  <p class="sub">Live availability check (advisory) and race-free signup (authoritative).</p>
+
+  <label for="u">Username</label>
+  <input id="u" autocomplete="off" spellcheck="false" placeholder="alice.dev">
+  <div class="hint" id="uh"></div>
+  <div class="sugg" id="us"></div>
+
+  <label for="e">Email</label>
+  <input id="e" type="email" autocomplete="off" placeholder="alice@gmail.com">
+  <div class="hint" id="eh"></div>
+
+  <button class="primary" id="go" disabled>Sign up</button>
+  <div id="result"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let signupId = null, timers = {}, seq = { u: 0, e: 0 };
+
+function debounce(name, fn) { clearTimeout(timers[name]); timers[name] = setTimeout(fn, 300); }
+
+function show(el, res) {
+  const src = res.source ? `<span class="src">${res.source}</span>` : "";
+  if (res.status === "available") { el.className = "hint ok"; el.innerHTML = "Available" + src; }
+  else if (res.status === "taken") { el.className = "hint bad"; el.innerHTML = "Already taken" + src; }
+  else if (res.status === "invalid") { el.className = "hint bad"; el.textContent = res.reason; }
+  else { el.className = "hint"; el.textContent = res.error || ""; }
+}
+
+async function checkUser() {
+  const v = $("u").value.trim(), my = ++seq.u;
+  $("us").innerHTML = "";
+  if (!v) { $("uh").textContent = ""; return update(); }
+  const r = await fetch(`/v1/usernames/${encodeURIComponent(v)}/availability`);
+  const res = await r.json();
+  if (my !== seq.u) return; // a newer keystroke already answered
+  show($("uh"), res);
+  for (const s of res.suggestions || []) {
+    const b = document.createElement("button");
+    b.textContent = s; b.onclick = () => { $("u").value = s; checkUser(); };
+    $("us").appendChild(b);
+  }
+  update();
+}
+
+async function checkEmail() {
+  const v = $("e").value.trim(), my = ++seq.e;
+  if (!v) { $("eh").textContent = ""; return update(); }
+  const r = await fetch(`/v1/emails/availability?email=${encodeURIComponent(v)}`);
+  const res = await r.json();
+  if (my !== seq.e) return;
+  show($("eh"), r.status === 429 ? { error: "Slow down a little" } : res);
+  update();
+}
+
+function update() { $("go").disabled = !($("u").value.trim() && $("e").value.trim()); }
+
+function clearResult() { $("result").className = ""; $("result").textContent = ""; }
+
+$("u").addEventListener("input", () => { signupId = null; clearResult(); debounce("u", checkUser); });
+$("e").addEventListener("input", () => { signupId = null; clearResult(); debounce("e", checkEmail); });
+
+$("go").onclick = async () => {
+  signupId = signupId || ("sg_" + crypto.randomUUID().replaceAll("-", "").slice(0, 24));
+  $("go").disabled = true;
+  const r = await fetch("/v1/accounts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": signupId },
+    body: JSON.stringify({ username: $("u").value, email: $("e").value }),
+  });
+  const res = await r.json();
+  if (r.ok) {
+    // Success: these names now belong to this account. Don't re-check them,
+    // or they would (correctly, but confusingly) show "Already taken".
+    $("result").className = "ok";
+    $("result").textContent = `Account created: ${res.accountId} (@${res.username}). ` +
+      `Type a new username and email to sign up again.`;
+    for (const id of ["uh", "eh"]) { $(id).className = "hint mine"; $(id).textContent = "Registered to you"; }
+    $("us").innerHTML = "";
+    return; // button stays disabled until the user types something new
+  }
+  // Failure: nothing was saved. Re-check so the field that is taken turns red.
+  $("result").className = "bad";
+  const why = { username_taken: "this username was taken by someone else",
+                email_taken: "this email already has an account" }[res.error];
+  $("result").textContent = `Signup failed: ${res.error}` + (why ? ` (${why}). Nothing was saved.` :
+    (res.message ? ` (${res.message})` : ""));
+  signupId = null;
+  checkUser(); checkEmail();
+};
+</script>
+</body>
+</html>
