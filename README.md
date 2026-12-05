@@ -1,6 +1,8 @@
 # Username and Email Uniqueness at 10 Billion Accounts
 
-**Design document** | Challenge 1: "10 Billion Accounts" | Author: Prashasti | Dec 2026
+Design document | Challenge 1: "10 Billion Accounts" | Author: Prashasti | Dec 2026
+
+Live demo: https://handle-uniqueness.onrender.com (free Render instance: the first load can take about a minute, and data resets when it restarts)
 
 > Quickly and reliably check if a username or email is already taken during signup: fast, race-free, and accurate at massive scale.
 
